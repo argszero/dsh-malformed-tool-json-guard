@@ -1,0 +1,79 @@
+# The @argszero/dsh-malformed-tool-json-guard bundle patch: mount and go.
+#
+# A turn ends on its first attempt when the Messages answer carried a tool call
+# whose arguments are not a JSON object, because that answer is rejected with
+#
+#   MALFORMED_RESPONSE: tool input is invalid JSON
+#
+# The rejection is correct: the adapter validates the assembled argument string
+# after every block has closed
+# (packages/llm/llm-deepseek/src/translate.ts, the loop that `JSON.parse`s each
+# tool-call block once `message_stop` has settled every block), and a stream that
+# never got that far surfaces as STREAM_CLOSED from the last line of the same
+# file instead. So this code proves the harness received a complete answer whose
+# content was already broken — gateway, SSE framing or provider, this side cannot
+# tell which.
+#
+# Nothing in the harness retries it. The provider retry policy covers five codes
+# (packages/llm/llm/src/retry-policy.ts: EMPTY_RESPONSE, RATE_LIMIT, SERVER,
+# TIMEOUT, TRANSPORT), so a response carrying an unparseable tool call is
+# abandoned on the first occurrence while the strictly worse empty response is
+# retried five times.
+#
+# `retryPolicy.retryableCodes` can be widened to include MALFORMED_RESPONSE, and
+# that is the right fix for anyone editing a plain `cordis.yml`. It is not
+# reachable for the deployments that report this: a profile's config entry
+# replaces the provider config object as a whole rather than merging into it, so
+# the entry must restate every field, and the released desktop's own route
+# configuration lives inside the packaged `app.asar`, where only an overlay gets
+# in.
+#
+# So the recovery is a plugin, and the seam is the two events the agent loop
+# already emits for every attempt:
+#
+#   agent/assistant-stream   one attempt's chunk frames, in emission order
+#   agent/request-error      the terminal failure, and the decision point
+#
+# Both are global and process-local, and every provider's attempt passes through
+# them, so this plugin needs no reference to the `llm` service and no dependency
+# on any adapter. It folds the frames into an AttemptTally — a `block-end` chunk
+# of a tool call whose `arguments` is not a JSON object — and answers
+# `{ kind: 'retry' }` only when that same attempt ended with the code above.
+#
+# Both halves are required. The code alone would also fire on an attempt whose
+# tool calls were fine; the malformed call alone would also fire on an attempt
+# that went on to succeed. The reported shape has both, and the three controls in
+# (scripts/probe-lines.mjs) — complete arguments, a max_tokens truncation the
+# assembler prunes, a text-only answer — are each claimed by neither half.
+#
+# Repeating the step has no side effect to undo: JSON.parse fails before the
+# assistant message exists, so no tool ran and no assistant message was appended;
+# the only trace of the discarded attempt is its own `assistant/attempt` record.
+# What a retry costs is tokens, and the plugin says so in its own snapshot rather
+# than in a comment nobody reads.
+#
+# Nothing is written to the session log or to disk: the plugin decides about the
+# attempt, not about the history that produced it. The provider's retry budget is
+# untouched — `maxRetries` here is this plugin's own bound, one by default,
+# because a second response is an independent draw while a third means the
+# operator is paying for a loop.
+#
+# The plugin has no runtime dependency: it imports harness packages for types
+# only, so a profile deployment cannot materialize a second copy of a harness
+# package, a failure this repository has already shipped more than once.
+#
+# `mode: 'guard'` (the default) retries. `observe` decides and counts exactly as
+# `guard` would and changes nothing, which is how an operator finds out whether a
+# route actually produces the shape before trusting a retry with tokens; `off`
+# installs no listener. `{{malformedToolJsonGuard}}` serves `snapshot()` — what
+# was seen, what was decided, and the plugin's own blind spots on every read.
+#
+# `providers` narrows the guard to named routes and is empty by default: the
+# corruption belongs to the response, and every Messages-shaped route can carry
+# it.
+
+- insert:
+    - id: malformed-tool-json-guard
+      name: '@argszero/dsh-malformed-tool-json-guard'
+      config:
+        mode: guard

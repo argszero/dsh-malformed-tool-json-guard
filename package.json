@@ -1,0 +1,74 @@
+{
+  "name": "@argszero/dsh-malformed-tool-json-guard",
+  "description": "Retries one step when a model attempt fails because the response carried a tool call whose arguments are not a JSON object. Discussions #10195 reports DeepSeek Messages answering `tool input is invalid JSON` as MALFORMED_RESPONSE, which aborts the whole turn without a retry - while the strictly worse EMPTY_RESPONSE is retried by default. The adapter validates the assembled string after every block has closed, so the failure proves the bad JSON was assembled upstream: the local `TextDecoderStream` decodes across frames, and a truncated stream surfaces as STREAM_CLOSED instead of this code. JSON.parse failing means no assistant message was committed and no tool ran, so repeating the step has no side effect to undo. This plugin recomputes the discriminating fact from the attempt's own chunk frames - a tool-call block whose `arguments` is not a JSON object, in an attempt that ended in an error finish - and returns `{ kind: 'retry' }` from agent/request-error, bounded per step, without spending the provider's configured retry budget. It never repairs a response, never writes the session log, and ships zero runtime dependencies.",
+  "version": "0.1.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/**/*.js",
+    "lib/types/**/*.d.ts",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/argszero/dsh-malformed-tool-json-guard.git"
+  },
+  "homepage": "https://github.com/argszero/dsh-malformed-tool-json-guard#readme",
+  "bugs": {
+    "url": "https://github.com/argszero/dsh-malformed-tool-json-guard/issues"
+  },
+  "keywords": [
+    "cordis",
+    "deepseek-harness",
+    "dsh",
+    "plugin",
+    "tool-call",
+    "malformed-response",
+    "retry",
+    "session-recovery"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.2",
+    "@deepseek-ai/dsh-agent": ">=0.1.7-rc.2 <0.1.8-0 || >=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-alpha.1 <0.2.2-0",
+    "@deepseek-ai/dsh-llm": ">=0.1.7-rc.2 <0.1.8-0 || >=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-alpha.1 <0.2.2-0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "^4.0.4",
+    "@deepseek-ai/dsh-agent": "^0.2.1-rc.2",
+    "@deepseek-ai/dsh-llm": "^0.2.1-rc.2",
+    "@types/node": "^24.19.1",
+    "semver": "^7.7.2",
+    "typescript": "^5.9.3"
+  },
+  "scripts": {
+    "build": "tsc",
+    "prepublishOnly": "tsc",
+    "pretest": "tsc",
+    "test": "node --test \"test/*.spec.mjs\"",
+    "test:inject": "node scripts/inject-defects.mjs",
+    "test:mount": "node scripts/mount-smoke.mjs",
+    "test:probe": "node scripts/probe-lines.mjs"
+  },
+  "engines": {
+    "node": "^22.19 || >=24"
+  }
+}
