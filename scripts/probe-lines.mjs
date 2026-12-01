@@ -296,7 +296,7 @@ console.log('the admitted set and the measured set are the same set')
  * refuses is refused the same way. A range that widened by accident shows up
  * here as an admitted boundary.
  */
-const boundaries = ['0.1.7-rc.1', '0.1.8-0', '0.1.8', '0.2.0-0', '0.2.0-alpha.1', '0.2.2-0', '0.2.2']
+const boundaries = ['0.1.7-rc.1', '0.1.8-0', '0.1.8', '0.2.0-0', '0.2.0-alpha.1', '0.2.2-0', '0.2.3-0', '0.2.4-0', '0.2.4']
 const admittedBoundary = boundaries.filter(version =>
   semver.satisfies(version, declared) || semver.satisfies(version, declared, { includePrerelease: true }))
 if (admittedBoundary.length > 0) {

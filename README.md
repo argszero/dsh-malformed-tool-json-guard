@@ -115,14 +115,28 @@ adapter actually produced into this package's own `AttemptTally`
 
 | line | adapter throws `MALFORMED_RESPONSE` | `block-end` emitted first | tally says the shape | runtime converts the throw | three controls clean |
 |---|---|---|---|---|---|
-| 0.1.7-rc.2 … 0.2.1-rc.2 (10 published lines) | yes | yes | yes | yes | yes |
+| 0.1.7-rc.2 … 0.2.3-alpha.3 (23 published lines) | yes | yes | yes | yes | yes |
 
-**The peer range stops at the `0.2.1` line, and that is a gap rather than a
-claim.** Every line this package admits is one the probe above has measured, and
-the `0.2.3` line — where `llm-pi-ai` is what produces the second form — has not
-been measured that way yet, so admitting it here would put an unprobed line in
-the declared set. The code handles the second form on any line; the range says
-only what has been probed. Widen it when the `0.2.3` probe directory exists.
+**The range covers every line published through `0.2.3-alpha.3`, and `cordis`
+had to move with it.** Admitting a line this package has not been measured on
+would put an unprobed line in the declared set, so the probe runs once per
+published version and both peer ranges are written as one explicit segment per
+line. The `0.2.2` and `0.2.3` lines were measured the same way as the ones
+before them.
+
+The `cordis` peer was `^4.0.2`, which refuses every `cordis` those lines
+install: `4.0.6-alpha.2` on `0.2.2-alpha.2`, `4.1.0` from `0.2.2-rc.1` on, and
+`4.2.0-alpha.2` on `0.2.3-alpha.2`. A package whose `dsh` peer admits a line
+while its `cordis` peer refuses that line's `cordis` installs nowhere — dsh
+drops a bundle whose peers are unmet rather than warning about it. Both ranges
+are stated per line, and the versions they must admit were read off the
+installed probe trees rather than guessed.
+
+One consequence comes from the newest line rather than from this plugin: from
+`0.2.3-alpha.3` the sibling adapter throws `INVALID_TOOL_ARGUMENTS`, which the
+default retry set already contains, so the core retries that step itself. The
+guard reads the route's resolved policy and declines when it covers the code,
+so admitting the line cannot spend two retries on one failure.
 
 The second form is measured, but **not** by that probe: it is a reading of the
 `llm-pi-ai` source on the line where the code throws, not a run of a shipped
@@ -134,8 +148,8 @@ the DeepSeek Messages adapter, and nothing here should be read as having probed
 pi-ai end to end.
 
 ```
-10/10 probed lines pass
-admits 10 published version(s): 0.1.7-rc.2 0.2.0-rc.1 0.2.0-rc.2 0.2.1-alpha.1 … 0.2.1-rc.2
+23/23 probed lines pass
+admits 23 published version(s): 0.1.7-rc.2 0.2.0-rc.1 0.2.0-rc.2 0.2.1-alpha.1 … 0.2.3-alpha.3
 the admitted set and the measured set are the same set
 refuses 27 published version(s); refuses every boundary
 ```

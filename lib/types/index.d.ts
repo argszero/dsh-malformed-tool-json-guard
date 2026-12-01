@@ -17,8 +17,17 @@
  *
  * ```ts
  * // packages/llm/llm/src/retry-policy.ts
- * const DEFAULT_RETRYABLE_CODES = Object.freeze([EMPTY_RESPONSE_CODE, 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT'])
+ * const DEFAULT_RETRYABLE_CODES = Object.freeze([
+ *   EMPTY_RESPONSE_CODE, 'INVALID_TOOL_ARGUMENTS', 'RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT',
+ * ])
  * ```
+ *
+ * `INVALID_TOOL_ARGUMENTS` belongs in that quote: the shipped bundle names it
+ * only from `0.2.3-alpha.3` on, which is the line where the sibling `llm-pi-ai`
+ * adapter throws it for the same fact. On that line the core retries the step
+ * itself, so this plugin reads the route's resolved policy and declines when it
+ * already covers the code (`policyCovers`) — otherwise one failure would spend
+ * two retries.
  *
  * So the strictly worse `EMPTY_RESPONSE` — a response with no content at all —
  * is retried by default, and a response the harness could not parse is not. The

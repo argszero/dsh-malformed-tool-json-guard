@@ -25,7 +25,15 @@ const ADMITTED = [
   '0.2.1-alpha.5',
   '0.2.1-rc.1',
   '0.2.1-rc.2',
+  '0.2.1-rc.5',
   '0.2.1',
+  '0.2.2-alpha.2',
+  '0.2.2-alpha.3',
+  '0.2.2-rc.5',
+  '0.2.2',
+  '0.2.3-alpha.1',
+  '0.2.3-alpha.3',
+  '0.2.3',
 ]
 
 /**
@@ -44,7 +52,9 @@ const REFUSED = [
   '0.1.8',
   '0.2.0-alpha.1',
   '0.2.2-0',
-  '0.2.2',
+  '0.2.3-0',
+  '0.2.4-0',
+  '0.2.4',
   '0.3.0',
 ]
 
@@ -55,9 +65,28 @@ const readings = version => ({
 })
 
 test('the peer range is one explicit segment per released line', () => {
-  assert.equal(RANGE.split('||').length, 3, RANGE)
+  assert.equal(RANGE.split('||').length, 5, RANGE)
   assert.equal(manifest.peerDependencies['@deepseek-ai/dsh-agent'], RANGE)
-  assert.equal(manifest.peerDependencies['@deepseek-ai/cordis'], '^4.0.2')
+})
+
+test('the cordis peer admits exactly the version each measured line installs', () => {
+  const range = manifest.peerDependencies['@deepseek-ai/cordis']
+  assert.equal(range.split('||').length, 4, range)
+  // Read off the installed probe trees, not guessed: the lines up to
+  // 0.2.1-rc.5 install 4.0.5, the 0.2.2 alphas 4.0.6-alpha.2, then 4.1.0,
+  // then 4.2.0-alpha.2 from 0.2.3-alpha.2 on.
+  const installed = ['4.0.2', '4.0.5', '4.0.6-alpha.2', '4.1.0', '4.2.0-alpha.1', '4.2.0-alpha.2']
+  for (const version of installed) {
+    assert.equal(semver.satisfies(version, range), true, `${version} is refused by default`)
+    assert.equal(semver.satisfies(version, range, { includePrerelease: true }), true,
+      `${version} is admitted only with includePrerelease`)
+  }
+  const refused = ['4.0.1', '4.0.6-0', '4.3.0-0', '4.3.0', '5.0.0']
+  for (const version of refused) {
+    assert.equal(semver.satisfies(version, range), false, `${version} is admitted by default`)
+    assert.equal(semver.satisfies(version, range, { includePrerelease: true }), false,
+      `${version} is admitted with includePrerelease`)
+  }
 })
 
 test('every admitted line reads the same to both consumers', () => {
