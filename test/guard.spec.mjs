@@ -377,3 +377,57 @@ test('a non-failing attempt is reported to the caller too', () => {
   assert.equal(h.calls.attempt.length, 1)
   assert.equal(h.calls.attempt[0].malformedToolJson, false)
 })
+
+const openCall = (index, name) => ({ type: 'block-start', index, blockType: 'tool-call' })
+
+const delta = (index, argumentsDelta, name) => ({
+  type: 'tool-call-delta',
+  index,
+  id: `CALL_${index}`,
+  ...(name === undefined ? {} : { name }),
+  argumentsDelta,
+})
+
+test('an attempt whose tool call never closed still retries the step', async () => {
+  // llm-pi-ai breaks out of `toolcall_end` and throws without publishing
+  // `block-end`, so this is the only shape left on that adapter.
+  const h = harness()
+  attempt(h, {
+    chunks: [openCall(0), delta(0, '{"path":"a', 'read'), errorFinish('INVALID_TOOL_ARGUMENTS')],
+  })
+  const { promise } = h.run({
+    failure: { message: 'Tool call "read": unexpected end of JSON input', code: 'INVALID_TOOL_ARGUMENTS' },
+  })
+  assert.deepEqual(await promise, { kind: 'retry' })
+  assert.equal(h.calls.retry.length, 1)
+  assert.deepEqual(h.calls.retry[0].toolCalls, [{ index: 0, name: 'read', argumentLength: 10 }])
+})
+
+test('an attempt cut off in the middle of a text block does not retry', async () => {
+  const h = harness()
+  attempt(h, {
+    chunks: [
+      { type: 'block-start', index: 0, blockType: 'text' },
+      { type: 'text-delta', index: 0, text: 'partial' },
+      errorFinish('STREAM_CLOSED'),
+    ],
+  })
+  assert.equal(await h.run({ failure: { message: 'stream closed', code: 'STREAM_CLOSED' } }).promise, undefined)
+  assert.deepEqual(h.calls.decline, ['not-malformed'])
+})
+
+test('both forms in one attempt are reported together, in emission order', async () => {
+  const h = harness()
+  attempt(h, {
+    chunks: [
+      openCall(0),
+      delta(0, '{"path"', 'read'),
+      toolCall(1, '[1,2]', 'write'),
+      errorFinish('INVALID_TOOL_ARGUMENTS'),
+    ],
+  })
+  assert.deepEqual(await h.run({
+    failure: { message: 'x', code: 'INVALID_TOOL_ARGUMENTS' },
+  }).promise, { kind: 'retry' })
+  assert.deepEqual(h.calls.retry[0].toolCalls.map(call => [call.index, call.name]), [[0, 'read'], [1, 'write']])
+})

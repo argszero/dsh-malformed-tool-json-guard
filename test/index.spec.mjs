@@ -90,7 +90,7 @@ test('guard mode installs both listeners and provides the read-only view', () =>
   assert.equal(snapshot.maxRetries, 1)
   assert.equal(snapshot.attempts, 0)
   assert.deepEqual(snapshot.blindSpots, BLIND_SPOTS)
-  assert.equal(BLIND_SPOTS.length, 4)
+  assert.equal(BLIND_SPOTS.length, 5)
 })
 
 test('counters follow what actually happened', async () => {

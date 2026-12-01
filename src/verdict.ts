@@ -57,9 +57,27 @@ export interface Verdict {
   readonly failed: boolean
   /** Code carried by that error finish; `undefined` when the attempt did not fail. */
   readonly code: string | undefined
-  /** Every tool call in the attempt whose arguments are not a JSON object, in emission order. */
+  /** Every tool call in the attempt whose `block-end` arguments are not a JSON object, in emission order. */
   readonly malformed: readonly MalformedToolCall[]
-  /** The reported shape: the attempt failed **and** carried at least one such call. */
+  /**
+   * Every tool-call block that opened and never closed, in emission order.
+   *
+   * This is the second adapter's spelling of the same fact, not a different
+   * failure: an adapter that validates a tool call on its own closing event can
+   * give up before publishing `block-end` at all, and then the flag reaches the
+   * stream as one terminal error instead of a closed block whose arguments are
+   * bad. What survives in the chunk sequence is the pair — a `block-start` with
+   * no matching `block-end`, in an attempt that ended in an error finish.
+   *
+   * `argumentLength` here counts the `argumentsDelta` text actually received,
+   * because no assembled string was ever published to measure.
+   */
+  readonly unterminated: readonly MalformedToolCall[]
+  /**
+   * The reported shape: the attempt failed **and** carried at least one tool
+   * call in either form — closed with unparseable arguments, or opened and
+   * never closed.
+   */
   readonly malformedToolJson: boolean
 }
 
@@ -87,6 +105,8 @@ export function isJsonObject(raw: string): boolean {
  */
 export class AttemptTally {
   private readonly malformed: MalformedToolCall[] = []
+  /** Tool-call blocks that opened and have not closed, keyed by block index. */
+  private readonly open = new Map<number, { name: string; argumentLength: number }>()
   private failed = false
   private code: string | undefined
 
@@ -95,7 +115,23 @@ export class AttemptTally {
    * @param chunk - one stream chunk from this attempt, in emission order.
    */
   push(chunk: StreamChunk): void {
+    if (chunk.type === 'block-start') {
+      // Only tool-call blocks can carry the malformed-arguments fact; a text or
+      // reasoning block left open by a cut stream is a truncation, and counting
+      // it here would turn this guard into a generic stream-closed retry.
+      if (chunk.blockType !== 'tool-call') return
+      this.open.set(chunk.index, { name: '', argumentLength: 0 })
+      return
+    }
+    if (chunk.type === 'tool-call-delta') {
+      const entry = this.open.get(chunk.index)
+      if (entry === undefined) return
+      if (entry.name.length === 0 && chunk.name !== undefined && chunk.name.length > 0) entry.name = chunk.name
+      entry.argumentLength += chunk.argumentsDelta.length
+      return
+    }
     if (chunk.type === 'block-end') {
+      this.open.delete(chunk.index)
       const block = chunk.block
       if (block.type !== 'tool-call') return
       if (isJsonObject(block.arguments)) return
@@ -113,11 +149,17 @@ export class AttemptTally {
 
   /** The attempt as it stands; `malformedToolJson` requires both halves of the shape. */
   verdict(): Verdict {
+    const unterminated: MalformedToolCall[] = []
+    for (const [index, entry] of this.open) {
+      unterminated.push({ index, name: entry.name, argumentLength: entry.argumentLength })
+    }
+    unterminated.sort((left, right) => left.index - right.index)
     return {
       failed: this.failed,
       code: this.code,
       malformed: [...this.malformed],
-      malformedToolJson: this.failed && this.malformed.length > 0,
+      unterminated,
+      malformedToolJson: this.failed && (this.malformed.length > 0 || unterminated.length > 0),
     }
   }
 }

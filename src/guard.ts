@@ -290,7 +290,11 @@ export function installGuard(ctx: Context, policy: GuardPolicy): void {
       provider: report.provider,
       code: report.failure.code,
       attempt: state.used,
-      toolCalls: verdict.malformed,
+      // Both spellings of the fact are reported: a closed block with bad
+      // arguments, and a block that never closed because the adapter gave up on
+      // its own closing event.
+      toolCalls: [...verdict.malformed, ...verdict.unterminated]
+        .sort((left, right) => left.index - right.index),
     })
     return { kind: 'retry' }
   }

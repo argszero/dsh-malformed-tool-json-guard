@@ -68,13 +68,28 @@ It observes two global events, which every provider's agent loop emits for every
 attempt, so it is provider-agnostic and holds no reference to the `llm` service:
 
 - `agent/assistant-stream` — the attempt's own chunk frames. The plugin folds
-  them into an `AttemptTally`: every `block-end` chunk of a tool call whose
-  `arguments` is not a JSON object is recorded, and the terminal `finish` chunk
-  supplies `failed` and the failure code.
-- `agent/request-error` (`prepend: true`) — the decision point. When the
-  attempt's failure code is `MALFORMED_RESPONSE` **and** the tally recorded at
-  least one such call, the listener returns `{ kind: 'retry' }`. Otherwise it
-  returns nothing and the failure propagates exactly as before.
+  them into an `AttemptTally`, which records a tool call in **either** of the two
+  forms the fact takes, and the terminal `finish` chunk supplies `failed` and
+  the failure code:
+
+  | form | what the adapter did | what the tally sees |
+  |---|---|---|
+  | closed, bad arguments | validated the assembled string on the block's own closing event | `block-end` of a tool call whose `arguments` is not a JSON object |
+  | never closed | validated on its own event and gave up before closing the block | `block-start` with no matching `block-end`, plus the `argumentsDelta` text it did send |
+
+  The second form is not a different failure. `@deepseek-ai/dsh-llm-pi-ai`
+  reports an unparseable tool call by breaking out of `toolcall_end` and throwing
+  `INVALID_TOOL_ARGUMENTS`, and it never yields that block's `block-end`
+  (`packages/llm/llm-pi-ai/src/stream.ts`, the `toolcall_end` case) — so a guard
+  that required `block-end` would not fire on that adapter at all.
+- `agent/request-error` (`prepend: true`) — the decision point. When the tally
+  recorded at least one such call **and** the failure being dispatched carries
+  the same code the attempt's own terminal chunk did, the listener returns
+  `{ kind: 'retry' }`. Otherwise it returns nothing and the failure propagates
+  exactly as before. The code is checked for identity, never for membership in a
+  list: which code an adapter uses for this fact is its own spelling
+  (`MALFORMED_RESPONSE` on `llm-deepseek`, `INVALID_TOOL_ARGUMENTS` from
+  `0.2.3-alpha.3` on `llm-pi-ai`), and the shape is what decides.
 
 Both halves are required. A failure code alone would also fire on an attempt
 whose tool calls were fine, and a malformed call alone would also fire on an
@@ -101,6 +116,22 @@ adapter actually produced into this package's own `AttemptTally`
 | line | adapter throws `MALFORMED_RESPONSE` | `block-end` emitted first | tally says the shape | runtime converts the throw | three controls clean |
 |---|---|---|---|---|---|
 | 0.1.7-rc.2 … 0.2.1-rc.2 (10 published lines) | yes | yes | yes | yes | yes |
+
+**The peer range stops at the `0.2.1` line, and that is a gap rather than a
+claim.** Every line this package admits is one the probe above has measured, and
+the `0.2.3` line — where `llm-pi-ai` is what produces the second form — has not
+been measured that way yet, so admitting it here would put an unprobed line in
+the declared set. The code handles the second form on any line; the range says
+only what has been probed. Widen it when the `0.2.3` probe directory exists.
+
+The second form is measured, but **not** by that probe: it is a reading of the
+`llm-pi-ai` source on the line where the code throws, not a run of a shipped
+adapter against a loopback endpoint. The claim it supports is narrower and is
+stated as such — `toolcall_end` breaks before yielding `block-end` when
+`argumentsError` is set, and the throw is normalized into a terminal error finish
+by `LlmRuntime.stream()`. What the loopback probe covers is the first form, on
+the DeepSeek Messages adapter, and nothing here should be read as having probed
+pi-ai end to end.
 
 ```
 10/10 probed lines pass
@@ -181,12 +212,17 @@ returned on every read so an operator meets them where they look:
 
 1. It retries; it never repairs. A deterministic corruption fails again, and the
    step ends after `maxRetries`.
-2. It reads chunk frames. An adapter that rejects unparseable tool arguments
-   before emitting `block-end` is invisible here — that is why the probe asserts
-   the `block-end` chunk, not just the throw.
-3. It cannot say which side corrupted the arguments — gateway, SSE framing or
+2. An attempt cut off in the middle of a tool call leaves an open `block-start`
+   behind, so a stream that closed early is retried here too. That is the same
+   recoverability argument — nothing was committed and no tool ran — but it is a
+   wider claim than "the arguments were not JSON", and `mode: observe` is how to
+   see how often it applies before trusting it with tokens.
+3. It reads chunk frames. An adapter that rejects unparseable tool arguments
+   without ever publishing a tool-call `block-start` or a `block-end` is
+   invisible here.
+4. It cannot say which side corrupted the arguments — gateway, SSE framing or
    provider — only that the string was not a JSON object.
-4. A retry costs tokens: the discarded attempt was already billed.
+5. A retry costs tokens: the discarded attempt was already billed.
 
 ## Limits worth knowing
 
@@ -210,7 +246,7 @@ returned on every read so an operator meets them where they look:
 npm install
 npx tsc          # build
 npm test         # unit suite
-npm run test:inject   # mutation arms: 21/21 caught, 0 survived
+npm run test:inject   # mutation arms: 24/24 caught, 0 survived
 npm run test:mount    # mount smoke
 npm run test:probe    # cross-line probe (needs network + the proxy env below)
 ```

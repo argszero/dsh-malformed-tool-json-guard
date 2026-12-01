@@ -127,5 +127,71 @@ test('verdict() is a snapshot, not a live view', () => {
 test('an unfinished attempt reads as not failed', () => {
   const tally = new AttemptTally()
   tally.push(toolCall(0, '{'))
-  assert.deepEqual(tally.verdict(), { failed: false, code: undefined, malformed: [{ index: 0, name: 'read', argumentLength: 1 }], malformedToolJson: false })
+  assert.deepEqual(tally.verdict(), { failed: false, code: undefined, malformed: [{ index: 0, name: 'read', argumentLength: 1 }], unterminated: [], malformedToolJson: false })
+})
+
+const openCall = (index, name = 'read') => ({ type: 'block-start', index, blockType: 'tool-call' })
+const delta = (index, argumentsDelta, name) => ({
+  type: 'tool-call-delta',
+  index,
+  id: `CALL_${index}`,
+  ...(name === undefined ? {} : { name }),
+  argumentsDelta,
+})
+
+test('a tool call that opens and never closes, in a failed attempt, is the shape', () => {
+  // The pi-ai adapter breaks on `toolcall_end` when the arguments did not parse,
+  // so it never publishes `block-end`; the block's `block-start` is all that is left.
+  const verdict = tallyOf(
+    openCall(1),
+    delta(1, '{"path":', 'read'),
+    delta(1, '"a.txt'),
+    errorFinish('INVALID_TOOL_ARGUMENTS'),
+  )
+  assert.equal(verdict.failed, true)
+  assert.equal(verdict.code, 'INVALID_TOOL_ARGUMENTS')
+  assert.deepEqual(verdict.malformed, [])
+  assert.deepEqual(verdict.unterminated, [{ index: 1, name: 'read', argumentLength: 14 }])
+  assert.equal(verdict.malformedToolJson, true)
+})
+
+test('the name may arrive on any delta of an open call', () => {
+  const verdict = tallyOf(
+    openCall(0),
+    delta(0, '{'),
+    delta(0, '"q":1}', 'grep'),
+    errorFinish('INVALID_TOOL_ARGUMENTS'),
+  )
+  assert.deepEqual(verdict.unterminated, [{ index: 0, name: 'grep', argumentLength: 7 }])
+})
+
+test('a text block left open is not the shape', () => {
+  // A stream cut off mid-text is a truncation, not malformed tool arguments.
+  // Counting it here would make this guard a generic stream-closed retry.
+  const verdict = tallyOf(
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text: 'partial ans' },
+    errorFinish('STREAM_CLOSED'),
+  )
+  assert.equal(verdict.failed, true)
+  assert.deepEqual(verdict.unterminated, [])
+  assert.equal(verdict.malformedToolJson, false)
+})
+
+test('an open tool call in an attempt that did not fail is not the shape', () => {
+  const verdict = tallyOf(openCall(0), delta(0, '{"a'), { type: 'finish', reason: { kind: 'max-tokens' } })
+  assert.equal(verdict.failed, false)
+  assert.deepEqual(verdict.unterminated.map(call => call.index), [0])
+  assert.equal(verdict.malformedToolJson, false)
+})
+
+test('a closed call is not also reported as unterminated', () => {
+  const verdict = tallyOf(openCall(0), delta(0, '{"path":"a.txt"}'), toolCall(0, '{"path":"a.txt"}'), errorFinish())
+  assert.deepEqual(verdict.unterminated, [])
+  assert.equal(verdict.malformedToolJson, false)
+})
+
+test('unterminated calls are reported in emission order', () => {
+  const verdict = tallyOf(openCall(2), openCall(0), delta(0, '{'), errorFinish('INVALID_TOOL_ARGUMENTS'))
+  assert.deepEqual(verdict.unterminated.map(call => call.index), [0, 2])
 })

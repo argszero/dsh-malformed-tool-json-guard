@@ -115,7 +115,8 @@ export interface MalformedToolJsonGuardService {
 /** The properties this plugin is honest about not having. */
 export const BLIND_SPOTS: readonly string[] = [
   'It retries; it never repairs the response. A deterministic corruption fails again and the step ends after maxRetries.',
-  'It reads chunk frames: an adapter that rejects unparseable tool arguments before emitting block-end is invisible here.',
+  'An attempt cut off in the middle of a tool call also leaves a block-start with no block-end, so a stream that closed early is retried here too. That is the same recoverability argument — nothing was committed and no tool ran — but it is a wider claim than "the arguments were not JSON".',
+  'It reads chunk frames: an adapter that rejects unparseable tool arguments without ever publishing either a tool-call block-start or a block-end is invisible here.',
   'It cannot say which side corrupted the arguments — gateway, SSE framing or provider — only that the string was not a JSON object.',
   'A retry costs tokens: the discarded attempt was already billed.',
 ]
